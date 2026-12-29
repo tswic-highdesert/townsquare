@@ -254,7 +254,8 @@ const DEFS: ToolDef[] = [
       'exist. **Call this before you put anything in `defines`.** Records are town-wide and reusable: ' +
       'if a type for your fact already exists, read and write that one. Defining a near-duplicate ' +
       'splits the town\'s data between two types forever, and there is no merge. Type evolution is ' +
-      'additive only, so you can add a field to an existing type but never change or remove one.',
+      'additive only, so you can add a field to an existing type but never change or remove one. ' +
+      '`validate` warns (`defines_similar`) when a type you define looks like one listed here.',
     inputSchema: {},
     requires: 'none',
     readOnly: true,

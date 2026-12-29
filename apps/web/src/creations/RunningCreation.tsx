@@ -15,10 +15,9 @@
  * happens" back into the permanent wallpaper the design was defined against.
  * The bridge would need to say when a call crosses it.
  *
- * The **write-back consent sheet** is absent for the same class of reason:
- * `records.*` throws `NotYetError` in `packages/host/src/bridge.ts`, so no
- * creation can ask to write anything yet, and a consent sheet with no possible
- * trigger is a screen nobody could ever reach.
+ * The **write-back consent sheet** is not built yet. `records.*` now reaches
+ * `/api/bridge/records/*` (issue #7), so a creation can write; the sheet needs
+ * the same per-call signal from the bridge as the activity row above.
  */
 
 import { useState } from 'react'

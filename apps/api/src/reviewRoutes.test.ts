@@ -31,6 +31,7 @@ import {
   MemoryAttemptLog,
   MemoryContributionStore,
   MemoryRecordStore,
+  TownRecords,
   NoListingOwners,
   NoOrganisations,
 } from '@townsquare/contributions'
@@ -130,6 +131,7 @@ beforeEach(() => {
   })
   routes = createReviewRoutes({
     identity,
+    records: new TownRecords({ records: new MemoryRecordStore(), kinds: { async get() { return null }, async setWriteOpen() {} } }),
     review,
     reports,
     moderation,

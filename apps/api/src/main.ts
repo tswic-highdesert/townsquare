@@ -32,7 +32,8 @@ import type { TownSquareItem } from './today.js'
 import { loadContent, contentStatus, imageRoute } from './contentSource.js'
 import { staticFiles } from './staticFiles.js'
 import { LocalDatabase, databasePathForEnvironment, SqliteIdentityStore, SqliteSaveStore, SqliteContributionStore,
-  SqliteRecordStore, SqliteDraftStore, SqliteAttemptLog } from './persistence.js'
+  SqliteRecordStore, SqliteDraftStore, SqliteAttemptLog, SqliteRecordTypeStore,
+  SqliteWriteConsentStore } from './persistence.js'
 import { PasswordAccounts, createAccountRoutes } from './accountRoutes.js'
 import { withApprovedCorrections } from './correctionOverlay.js'
 
@@ -41,7 +42,6 @@ import { MemoryMcpTokenStore } from '@townsquare/mcp'
 import {
   MemoryCreationStore,
   MemoryModerationLogStore,
-  MemoryRecordTypeStore,
   MemoryReportStore,
   MemorySubmissionStore,
   Moderation,
@@ -49,11 +49,16 @@ import {
   Review,
 } from '@townsquare/review'
 import { BundleStorePublisher } from '@townsquare/sandbox'
+import { BUILT_IN_KINDS } from '@townsquare/manifest'
 import {
   Contributions,
   Drafts,
   NoListingOwners,
+  MemoryRecordStore,
   NoOrganisations,
+  PracticeRecordStore,
+  TownRecords,
+  seedPractice,
   type CorrectionField,
 } from '@townsquare/contributions'
 import {
@@ -102,6 +107,43 @@ async function main(): Promise<void> {
   // Accounts and resident interactions commit to the persistent volume.
   const db = new LocalDatabase(databasePathForEnvironment())
   const records = new SqliteRecordStore(db)
+  const recordTypes = new SqliteRecordTypeStore(db)
+  // Kinds the examples define are real from boot. The examples never went
+  // through the queue, which is where a kind is otherwise registered, and a
+  // kind nobody registered refuses every write. `define` is a no-op for a kind
+  // that already exists, so restarting changes nothing.
+  for (const example of store.list()) {
+    for (const defined of example.manifest.defines ?? []) {
+      await recordTypes.define(
+        {
+          townId: TOWN.id,
+          type: defined.type,
+          label: defined.label,
+          schema: defined.schema as Record<string, unknown>,
+          definedByCreationId: example.creationId,
+        },
+        Date.now(),
+      )
+    }
+  }
+  // Issue #7, T14: on a developer's computer, app-defined kinds use practice
+  // records that are made up at startup and gone on restart. Built-in kinds
+  // (where residents' corrections land) stay in the real store either way.
+  // `TOWNSQUARE_PRACTICE_RECORDS=0` turns it off locally.
+  const practice = IS_DEV && process.env['TOWNSQUARE_PRACTICE_RECORDS'] !== '0'
+  const appRecords = practice
+    ? new PracticeRecordStore(
+        records,
+        new MemoryRecordStore(),
+        (type) => !(BUILT_IN_KINDS as readonly string[]).includes(type),
+      )
+    : records
+  if (practice) {
+    for (const kind of await recordTypes.list(TOWN.id)) {
+      await seedPractice(appRecords, kind, 5, Date.now())
+    }
+  }
+  const townRecords = new TownRecords({ records: appRecords, kinds: recordTypes })
   const loadItems = withApprovedCorrections(loadContent, records, TOWN.id)
   const identityStore = new SqliteIdentityStore(db)
   const identity = new Identity({ store: identityStore, delivery: {
@@ -151,7 +193,7 @@ async function main(): Promise<void> {
   const review = new Review({
     submissions: new MemorySubmissionStore(),
     creations,
-    recordTypes: new MemoryRecordTypeStore(),
+    recordTypes,
     publisher,
   })
 
@@ -182,6 +224,10 @@ async function main(): Promise<void> {
     publisher,
     reports: reportStore,
     log: new MemoryModerationLogStore(),
+    // Question 9: the app's records stay up, flagged for a moderator to look at.
+    async onBlocked(creation) {
+      await townRecords.flagCreation(creation.id, `${creation.name} was blocked`)
+    },
   })
 
   /**
@@ -291,6 +337,7 @@ async function main(): Promise<void> {
     reports,
     moderation,
     contributions,
+    records: townRecords,
     shellOrigin: SHELL_ORIGIN,
     townId: TOWN.id,
   })
@@ -306,6 +353,9 @@ async function main(): Promise<void> {
     identity,
     store: identityStore,
     storage,
+    records: townRecords,
+    writeConsent: new SqliteWriteConsentStore(db),
+    reports,
     creations: () => store.list(),
     shellOrigin: SHELL_ORIGIN,
     townId: TOWN.id,
@@ -411,7 +461,13 @@ async function main(): Promise<void> {
     }
 
     if (req.method === 'OPTIONS') {
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+      res.setHeader(
+        'Access-Control-Allow-Methods',
+        // Bridge calls carry storage's PUT and DELETE and records' PATCH.
+        url.pathname.startsWith('/api/bridge/')
+          ? 'GET, POST, PUT, PATCH, DELETE, OPTIONS'
+          : 'GET, POST, OPTIONS',
+      )
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
       res.setHeader('Access-Control-Max-Age', '600')
       res.writeHead(204)
@@ -440,8 +496,17 @@ async function main(): Promise<void> {
       .then((handled) => (handled ? true : eventsRoutes(req, res, url)))
       .then((handled) => (handled ? true : directoryRoutes(req, res, url)))
       .then((handled) => (handled ? true : townReadRoutes(req, res, url)))
-      .then((handled) => {
-        if (!handled) return readRoutes(url, store, json, loadItems)
+      .then(async (handled) => {
+        if (handled) return
+        // Question 20: the list of shared kinds is public, so a builder (or
+        // their assistant) can reuse a kind instead of inventing a near-copy.
+        if (url.pathname === '/api/record-kinds' && req.method === 'GET') {
+          const kinds = await recordTypes.list(TOWN.id)
+          return json({
+            items: kinds.map((k) => ({ type: k.type, label: k.label, schema: k.schema, writeOpen: k.writeOpen })),
+          })
+        }
+        return readRoutes(url, store, json, loadItems)
       })
       .catch((error: unknown) => {
         console.error('Request failed', error instanceof Error ? error.message : 'unknown error')

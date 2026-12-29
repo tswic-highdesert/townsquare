@@ -20,6 +20,8 @@
 
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { Reports } from '@townsquare/review'
+import type { WriteConsentStore } from './persistence/writeConsent.js'
 import {
   Identity,
   mintActToken,
@@ -44,6 +46,8 @@ import {
   str,
 } from './http.js'
 import { handleStorage } from './storageRoutes.js'
+import { handleRecords } from './recordRoutes.js'
+import type { TownRecords } from '@townsquare/contributions'
 
 /** HTTP status per failure code. One table, so no route invents its own. */
 const STATUS: Record<string, number> = {
@@ -62,6 +66,12 @@ export interface IdentityRoutesConfig {
   store: IdentityStore
   /** Reached only through the bridge, under the act token's scope. */
   storage: CreationStorage
+  /** Shared town records, reached only through the bridge as well. */
+  records?: TownRecords
+  /** Per-app permission to write records for a resident. */
+  writeConsent?: WriteConsentStore
+  /** Where a resident's report on a record goes. */
+  reports?: Reports
   /** Looked up for the act endpoint. In production this is a database read. */
   creations: () => CatalogueEntry[]
   shellOrigin: string
@@ -70,6 +80,9 @@ export interface IdentityRoutesConfig {
   /** Development only, and refused outright when the shell is https. */
   echoChallenge?: (email: string) => { url: string } | null
 }
+
+/** A record is at most 4 KB; the rest is the envelope and some slack. */
+const RECORD_BODY_BYTES = 16 * 1024
 
 /** 64 KB of value, plus the key and the JSON envelope around both. */
 const STORAGE_BODY_BYTES = MAX_TOTAL_BYTES + 2 * 1024
@@ -109,7 +122,14 @@ export function createIdentityRoutes(cfg: IdentityRoutesConfig) {
     const method = req.method ?? 'GET'
 
     const isActRoute = path.startsWith('/api/creations/') && path.endsWith('/act')
-    if (!path.startsWith('/api/auth/') && !path.startsWith('/api/bridge/') && !isActRoute) {
+    const isConsentRoute =
+      path.startsWith('/api/creations/') && path.endsWith('/write-consent')
+    if (
+      !path.startsWith('/api/auth/') &&
+      !path.startsWith('/api/bridge/') &&
+      !isActRoute &&
+      !isConsentRoute
+    ) {
       return false
     }
 
@@ -174,6 +194,39 @@ export function createIdentityRoutes(cfg: IdentityRoutesConfig) {
         return true
       }
 
+      if (cfg.records && path.startsWith('/api/bridge/records/')) {
+        const parsed =
+          method === 'POST' || method === 'PATCH' ? await readJson(req, RECORD_BODY_BYTES) : null
+        if (parsed && !parsed.ok) {
+          sendJson(
+            res,
+            parsed.reason === 'too_large'
+              ? { error: 'too_large', message: 'That record is larger than a record holds.' }
+              : { error: 'invalid_request', message: 'That request body was not JSON.' },
+            parsed.reason === 'too_large' ? 413 : 400,
+          )
+          return true
+        }
+        const handled = await handleRecords(
+          {
+            records: cfg.records,
+            store,
+            creationName: (id) => cfg.creations().find((c) => c.creationId === id)?.name ?? null,
+            ...(cfg.writeConsent ? { consent: cfg.writeConsent } : {}),
+            ...(cfg.reports ? { reports: cfg.reports } : {}),
+          },
+          res,
+          {
+            method,
+            path,
+            claims,
+            query: url.searchParams,
+            body: parsed?.ok ? (parsed.body as Record<string, unknown>) : null,
+          },
+        )
+        if (handled) return true
+      }
+
       if (path === '/api/bridge/me' && method === 'GET') {
         // The server re-checks the grant from the token's own claims. The
         // host checked it too; that check is UX, this one is the boundary.
@@ -231,6 +284,39 @@ export function createIdentityRoutes(cfg: IdentityRoutesConfig) {
         expiresAt: minted.expiresAt,
         ttlMs: ACT_TOKEN_TTL_MS,
       })
+      return true
+    }
+
+    // ── write consent ───────────────────────────────────────────────────────
+    //
+    // The resident's answer to "Let Camera Map add to the town's records for
+    // you?". Asked by the shell, never by the guest: it rides the session
+    // cookie from the shell's origin, which a creation's iframe cannot reach.
+
+    if (isConsentRoute && method === 'POST') {
+      if (!cfg.writeConsent) {
+        sendJson(res, { error: 'not_found' }, 404)
+        return true
+      }
+      const slug = path.slice('/api/creations/'.length, -'/write-consent'.length)
+      const creation = cfg.creations().find((c) => c.slug === slug || c.originKey === slug)
+      if (!creation) {
+        sendJson(res, { error: 'not_found', message: 'No such creation.' }, 404)
+        return true
+      }
+      const user = await currentUser(req)
+      if (!user) {
+        sendJson(res, { error: 'unauthenticated', message: 'Sign in first.' }, 401)
+        return true
+      }
+      const parsed = await readJson(req, 1024)
+      const allow = parsed.ok ? (parsed.body as { allow?: unknown } | null)?.allow : undefined
+      if (typeof allow !== 'boolean') {
+        sendJson(res, { error: 'invalid_request', message: 'allow must be true or false.' }, 400)
+        return true
+      }
+      await cfg.writeConsent.set(user.id, creation.creationId, allow, Date.now())
+      sendJson(res, { allowed: allow })
       return true
     }
 

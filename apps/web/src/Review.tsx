@@ -600,6 +600,7 @@ const REASON_LABEL: Record<string, string> = {
   impersonation: msg('impersonation'),
   spam: msg('spam'),
   broken: msg('broken'),
+  wrong: msg('wrong'),
   other: msg('other'),
 }
 

@@ -463,49 +463,6 @@ export class Contributions {
     return { record, versions: await this.opts.records.versions(recordId) }
   }
 
-  /**
-   * Put an earlier version back, as a moderator.
-   *
-   * Forward only. The old data is written again as a new version that records
-   * where it came from, so the version being replaced stays in the history and
-   * the contributor can put theirs back in turn. Undoing this costs one more
-   * forward write, which is exactly what makes acting promptly cheap enough to
-   * be worth doing.
-   */
-  async revert(
-    moderator: Moderator,
-    recordId: string,
-    toVersion: number,
-    note: string,
-  ): Promise<RecordVersion> {
-    requireModerator(moderator)
-    if (!note.trim()) {
-      throw new ContributionError('invalid', 'say why: the contributor reads this')
-    }
-
-    const record = await this.record(recordId)
-    const versions = await this.opts.records.versions(recordId)
-    const target = versions.find((v) => v.version === toVersion)
-    if (!target) throw new ContributionError('not_found', 'no such version of this record')
-    if (target.version === record.currentVersion) {
-      throw new ContributionError('conflict', 'that version is already the one on the record')
-    }
-
-    return this.opts.records.addVersion(
-      recordId,
-      {
-        data: target.data,
-        // The moderator is a role rather than a name. In a town of 29,000 a
-        // named moderator gets stopped in the Kroger car park, and that is how
-        // you lose your only moderator.
-        author: { kind: 'source', label: 'a moderator' },
-        revertedFrom: target.version,
-        contributionId: null,
-      },
-      this.now(),
-    )
-  }
-
   // ── internals ─────────────────────────────────────────────────────────────
 
   /**

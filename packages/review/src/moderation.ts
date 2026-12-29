@@ -66,6 +66,14 @@ export interface ModerationOptions {
   publisher: CreationPublisher
   reports: ReportStore
   log: ModerationLogStore
+  /**
+   * Told when a creation is blocked, after the block has landed.
+   *
+   * What residents added through the creation stays visible and is flagged for
+   * a moderator's review (issue #7, question 9). A port, because the records
+   * live in `packages/contributions`, which this package does not import.
+   */
+  onBlocked?: (creation: { id: string; name: string }) => Promise<void>
   now?: () => number
 }
 
@@ -220,7 +228,9 @@ export class Moderation {
 
     this.opts.publisher.setStatus(creation.originKey, status)
     const updated = await this.opts.creations.update(creationId, { status }, now)
-    return this.record(reviewer, updated, action, note, null, null, now)
+    const result = await this.record(reviewer, updated, action, note, null, null, now)
+    if (action === 'block') await this.opts.onBlocked?.({ id: creation.id, name: creation.name })
+    return result
   }
 
   /**

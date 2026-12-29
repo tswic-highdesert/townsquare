@@ -2,3 +2,5 @@ export { LocalDatabase, databasePathForEnvironment } from './persistence/databas
 export { SqliteIdentityStore } from './persistence/identity.js'
 export { SqliteSaveStore } from './persistence/saves.js'
 export { SqliteContributionStore, SqliteRecordStore, SqliteDraftStore, SqliteAttemptLog } from './persistence/contributions.js'
+export { SqliteRecordTypeStore } from './persistence/recordTypes.js'
+export { SqliteWriteConsentStore, MemoryWriteConsentStore, type WriteConsentStore } from './persistence/writeConsent.js'

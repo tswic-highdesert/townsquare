@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseManifest, checkDefinesCompatible, type Defines } from './index.js'
+import { parseManifest, checkDefinesCompatible, mergeDefines, similarKinds, type Defines } from './index.js'
 
 const base = {
   manifest_version: 1,
@@ -152,5 +152,124 @@ describe('hostname regex regression', () => {
     for (const network of [['tile.openstreetmap.org'], ['a-b.example.co.uk'], ['x1.cdn.example.com']]) {
       expect(parseManifest({ ...base, permissions: { network } }).ok).toBe(true)
     }
+  })
+})
+
+describe('record field types', () => {
+  const base = {
+    manifest_version: 1,
+    sdk: 1,
+    name: 'Camera Map',
+    tagline: 'Where the plate cameras are',
+    description: 'Neighbors pin license-plate cameras.',
+    version: '1.0.0',
+    entry: 'index.html',
+    icon: 'icon.png',
+  }
+  const withSchema = (schema: Record<string, unknown>) => ({
+    ...base,
+    permissions: { write: ['flock_camera'] },
+    defines: [{ type: 'flock_camera', label: 'Flock camera', schema }],
+  })
+
+  it('accepts yes/no, pick-from-a-list and map location fields', () => {
+    const r = parseManifest(
+      withSchema({
+        where: { type: 'location', required: true },
+        working: { type: 'boolean' },
+        facing: { type: 'choice', options: ['north', 'south', 'east', 'west'] },
+      }),
+    )
+    expect(r.ok).toBe(true)
+  })
+
+  it('requires a choice to list its options, and only a choice to have them', () => {
+    expect(parseManifest(withSchema({ facing: { type: 'choice' } })).ok).toBe(false)
+    expect(parseManifest(withSchema({ note: { type: 'string', options: ['a', 'b'] } })).ok).toBe(false)
+  })
+
+  it('rejects an unknown property on a field rather than dropping it', () => {
+    expect(parseManifest(withSchema({ note: { type: 'string', maxlength: 10 } })).ok).toBe(false)
+  })
+
+  it('refuses the built-in kinds in defines, read and write', () => {
+    expect(
+      parseManifest({
+        ...base,
+        permissions: { write: ['business'] },
+        defines: [{ type: 'business', label: 'Business', schema: { name: { type: 'string' } } }],
+      }).ok,
+    ).toBe(false)
+    expect(parseManifest({ ...base, permissions: { read: ['event'] } }).ok).toBe(false)
+  })
+})
+
+describe('choice evolution and merging', () => {
+  const existing: Defines = {
+    type: 'flock_camera',
+    label: 'Flock camera',
+    schema: {
+      where: { type: 'location', required: true },
+      facing: { type: 'choice', options: ['north', 'south'] },
+      note: { type: 'string', maxLength: 500 },
+    },
+  }
+
+  it('rejects removing an option', () => {
+    const next: Defines = {
+      ...existing,
+      schema: { ...existing.schema, facing: { type: 'choice', options: ['north'] } },
+    }
+    expect(checkDefinesCompatible(next, existing).length).toBeGreaterThan(0)
+  })
+
+  it('grows the kind for everyone: new optional fields and options are merged in', () => {
+    const next: Defines = {
+      type: 'flock_camera',
+      label: 'License plate reader',
+      schema: {
+        ...existing.schema,
+        facing: { type: 'choice', options: ['north', 'south', 'east'] },
+        note: { type: 'string', maxLength: 1000 },
+        photo: { type: 'url' },
+      },
+    }
+    expect(checkDefinesCompatible(next, existing)).toEqual([])
+    const merged = mergeDefines(existing, next)
+    expect(merged.label).toBe('Flock camera')
+    expect(merged.schema['facing']?.options).toEqual(['north', 'south', 'east'])
+    expect(merged.schema['note']?.maxLength).toBe(1000)
+    expect(merged.schema['photo']).toEqual({ type: 'url', required: false })
+    expect(merged.schema['where']).toEqual({ type: 'location', required: true })
+  })
+})
+
+describe('similarKinds (issue #7, T15)', () => {
+  const flock = {
+    type: 'flock_camera',
+    label: 'Flock camera',
+    schema: { where: { type: 'location' as const, required: true }, note: { type: 'string' as const } },
+  }
+
+  it('spots a shared word in the name', () => {
+    const plate = { ...flock, type: 'license_plate_camera', label: 'Plate reader' }
+    expect(similarKinds(plate, [flock])).toEqual([
+      { type: 'flock_camera', why: 'its name also has "camera"' },
+    ])
+  })
+
+  it('spots the same fields under a different name', () => {
+    const alpr = { type: 'alpr_unit', label: 'ALPR unit', schema: flock.schema }
+    expect(similarKinds(alpr, [flock])[0]?.type).toBe('flock_camera')
+  })
+
+  it('ignores generic words and unrelated kinds', () => {
+    const potholes = {
+      type: 'pothole_report',
+      label: 'Pothole',
+      schema: { at: { type: 'location' as const, required: true } },
+    }
+    const reports = { type: 'noise_report', label: 'Noise', schema: { at: { type: 'location' as const } } }
+    expect(similarKinds(potholes, [flock, reports])).toEqual([])
   })
 })

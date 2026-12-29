@@ -58,6 +58,22 @@ const cursorParams = z.object({
   cursor: z.string().optional(),
 })
 
+/** `records.list` adds one switch to the usual paging: include out-of-date records. */
+const recordListParams = cursorParams.extend({ includeStale: z.boolean().optional() })
+
+/** `records.update`'s optional fourth argument (issue #7, T11 and question 8). */
+const recordUpdateOpts = z
+  .object({
+    expectedVersion: z.number().int().min(1).optional(),
+    status: z.enum(['active', 'stale']).optional(),
+  })
+  .strict()
+
+const RECORD_FIELDS =
+  'Fields are typed by the kind\'s `defines` schema: `string`, `number`, `boolean`, `date` ' +
+  '(`"2026-07-04"`), `url`, `choice` (one of its `options`) and `location` (`{ lat, lng }`). ' +
+  'A field the kind does not have is refused, not dropped. A record is at most 4 KB.'
+
 export const METHODS: ReadonlyArray<Readonly<MethodDef>> = Object.freeze([
   // ── app ───────────────────────────────────────────────────────────────────
   {
@@ -228,12 +244,16 @@ export const METHODS: ReadonlyArray<Readonly<MethodDef>> = Object.freeze([
     description:
       'The type must be a **literal string** and must appear in `permissions.read`. Records are ' +
       'town-wide: if another creation already defined `flock_camera`, read theirs rather than ' +
-      'inventing a parallel type for the same fact. That reuse is the entire point of records.',
+      'inventing a parallel type for the same fact. That reuse is the entire point of records. ' +
+      'Each record is `{ id, type, version, status, data, createdAt, updatedAt }`. 50 per page by ' +
+      'default, at most 200; pass `nextCursor` back as `cursor` for the next page. Records marked ' +
+      'out of date are left out unless you pass `includeStale: true`. `since` (an ISO time) returns ' +
+      'only what changed after it, out-of-date ones included, so a cached copy can catch up.',
     requires: { kind: 'recordRead', typeArg: 0 },
-    params: z.tuple([z.string(), cursorParams.optional()]),
-    returns: '{ items: Record[], nextCursor?: string }',
+    params: z.tuple([z.string(), recordListParams.optional()]),
+    returns: '{ items: Record[], nextCursor: string | null }',
     example: `import { records } from '@townsquare/sdk'\nconst { items } = await records.list('flock_camera', { limit: 100 })`,
-    throws: ['permission_denied', 'invalid_request', 'unavailable'],
+    throws: ['permission_denied', 'invalid_request', 'rate_limited', 'unavailable'],
   },
   {
     method: 'records.get',
@@ -243,12 +263,13 @@ export const METHODS: ReadonlyArray<Readonly<MethodDef>> = Object.freeze([
       'The type is required even though the id alone would identify the row. Permission is granted ' +
       'per type, so passing it keeps the check a simple lookup; without it the host would have to ' +
       'resolve the id first, which would leak whether records exist under types you cannot read. A ' +
-      'type and id that do not match is simply `not_found`.',
+      'type and id that do not match, a record that does not exist and one a moderator hid all ' +
+      'return `null`.',
     requires: { kind: 'recordRead', typeArg: 0 },
     params: z.tuple([z.string(), z.string()]),
     returns: 'Record | null',
     example: `import { records } from '@townsquare/sdk'\nconst cam = await records.get('flock_camera', id)`,
-    throws: ['permission_denied', 'not_found', 'unavailable'],
+    throws: ['permission_denied', 'rate_limited', 'unavailable'],
   },
   {
     method: 'records.create',
@@ -258,7 +279,8 @@ export const METHODS: ReadonlyArray<Readonly<MethodDef>> = Object.freeze([
       'Requires the type in `permissions.write` **and** the acting user to be a verified resident, ' +
       'which the platform enforces. Do not check for that yourself, just handle `not_verified`. ' +
       'Attribution to both you and the acting creation is attached automatically and cannot be ' +
-      'set or forged from here.',
+      'set or forged from here. At most 10 writes a minute per resident per app. ' +
+      RECORD_FIELDS,
     requires: { kind: 'recordWrite', typeArg: 0 },
     params: z.tuple([z.string(), z.record(z.unknown())]),
     returns: 'the created Record, with id and version',
@@ -267,17 +289,25 @@ export const METHODS: ReadonlyArray<Readonly<MethodDef>> = Object.freeze([
   },
   {
     method: 'records.update',
-    signature: 'records.update(type: string, id: string, patch: object): Promise<Record>',
+    signature: 'records.update(type: string, id: string, patch: object, opts?): Promise<Record>',
     summary: 'Change an existing record.',
     description:
       'Any verified resident may update any record of a type you declare: town records are a wiki, ' +
       'not per-user rows. Nothing is destroyed, since every update writes a new version and the old ' +
-      'ones stay readable through `records.history`. There is deliberately no delete.',
+      'ones stay readable through `records.history`. There is deliberately no delete. Only the ' +
+      'fields in `patch` change; send `null` to blank an optional field. Pass ' +
+      '`{ status: \'stale\' }` to mark a record out of date (or `\'active\'` to undo that). Pass ' +
+      '`{ expectedVersion }` to refuse the edit with `conflict` if someone else changed the record ' +
+      'since you read it. ' +
+      RECORD_FIELDS,
     requires: { kind: 'recordWrite', typeArg: 0 },
-    params: z.tuple([z.string(), z.string(), z.record(z.unknown())]),
+    params: z.union([
+      z.tuple([z.string(), z.string(), z.record(z.unknown())]),
+      z.tuple([z.string(), z.string(), z.record(z.unknown()), recordUpdateOpts]),
+    ]),
     returns: 'the updated Record, at its new version',
     example: `import { records } from '@townsquare/sdk'\nawait records.update('flock_camera', id, { note: 'removed' })`,
-    throws: ['permission_denied', 'not_verified', 'not_found', 'conflict', 'invalid_record'],
+    throws: ['permission_denied', 'not_verified', 'not_found', 'conflict', 'invalid_record', 'rate_limited', 'too_large'],
   },
   {
     method: 'records.history',
@@ -286,12 +316,40 @@ export const METHODS: ReadonlyArray<Readonly<MethodDef>> = Object.freeze([
     description:
       'Each entry carries its data, who wrote it, which creation they used, and whether it was a ' +
       'revert. Showing history is a good idea for anything communally edited: it is what makes a ' +
-      'wiki feel accountable rather than lawless.',
+      'wiki feel accountable rather than lawless. Only signed-in residents can see history; for ' +
+      'visitors it throws `unauthenticated`. Authors appear by handle, organisations and sources ' +
+      'by name.',
     requires: { kind: 'recordRead', typeArg: 0 },
     params: z.tuple([z.string(), z.string()]),
-    returns: 'Array<{ version, data, author, createdAt, revertedFrom? }>',
+    returns: 'Array<{ version, data, status, author: { handle, name }, app, revertedFrom, note, createdAt }>',
     example: `import { records } from '@townsquare/sdk'\nconst versions = await records.history('flock_camera', id)`,
-    throws: ['permission_denied', 'not_found'],
+    throws: ['permission_denied', 'unauthenticated', 'not_found', 'rate_limited'],
+  },
+  {
+    method: 'records.report',
+    signature:
+      "records.report(type: string, id: string, reason: 'wrong' | 'spam' | 'impersonation' | 'illegal' | 'other', detail?: string): Promise<{ reported: true, duplicate: boolean }>",
+    summary: 'Report a record to the town moderators.',
+    description:
+      'For a record that is wrong, spam, impersonates someone, or is illegal. The report goes to ' +
+      'the same moderators who read reports about apps, and the record is flagged for them; it ' +
+      'stays visible until a moderator acts. Only verified residents can report (others get ' +
+      '`not_verified`, visitors `unauthenticated`), and a resident who reports the same record ' +
+      'twice gets `duplicate: true` rather than a second report. Put a Report action beside ' +
+      'anything residents can read; `detail` (up to 1000 characters) is what they typed.',
+    requires: { kind: 'recordRead', typeArg: 0 },
+    params: z.union([
+      z.tuple([z.string(), z.string(), z.enum(['wrong', 'spam', 'impersonation', 'illegal', 'other'])]),
+      z.tuple([
+        z.string(),
+        z.string(),
+        z.enum(['wrong', 'spam', 'impersonation', 'illegal', 'other']),
+        z.string().max(1000),
+      ]),
+    ]),
+    returns: '{ reported: true, duplicate: boolean }',
+    example: `import { records } from '@townsquare/sdk'\nawait records.report('flock_camera', id, 'wrong', 'This camera was taken down in March')`,
+    throws: ['permission_denied', 'unauthenticated', 'not_verified', 'not_found', 'rate_limited', 'invalid_request'],
   },
 
   // ── storage ───────────────────────────────────────────────────────────────

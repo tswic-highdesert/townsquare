@@ -249,6 +249,24 @@ export const strings: Record<string, Entry> = {
   'Write email': 'Escribir correo',
   To: 'Para',
   'Subject: {subject}': 'Asunto: {subject}',
+
+  // Write consent (an app writing a town record for the resident)
+  'Post this to the town as @{handle}?': '¿Publicar esto en el pueblo como @{handle}?',
+  'Post this to the town?': '¿Publicar esto en el pueblo?',
+  '{name} wants to add a record. Anyone in town will be able to see it, and any verified resident will be able to correct it.':
+    '{name} quiere agregar un registro. Cualquier persona del pueblo podrá verlo, y cualquier residente verificado podrá corregirlo.',
+  '{name} wants to change a record. Anyone in town will be able to see the change, and any verified resident will be able to correct it.':
+    '{name} quiere cambiar un registro. Cualquier persona del pueblo podrá ver el cambio, y cualquier residente verificado podrá corregirlo.',
+  'Not this one': 'Esta vez no',
+  'Post it': 'Publicar',
+  'Your handle is attached automatically': 'Su nombre de usuario se agrega automáticamente',
+  "Town Square records who acted and which app they were in. The app's code never sees that field and cannot set it.":
+    'Town Square registra quién actuó y en qué aplicación estaba. El código de la aplicación nunca ve ese dato y no puede cambiarlo.',
+  'Nothing here gets deleted': 'Aquí no se borra nada',
+  'Every version is kept. A record can go out of date or be hidden by moderators, and an app cannot destroy one.':
+    'Se guardan todas las versiones. Un registro puede quedar desactualizado o ser ocultado por los moderadores, y una aplicación no puede destruirlo.',
+  "After you post once, {name} won't ask again.": 'Después de publicar una vez, {name} no volverá a preguntar.',
+  '(blank)': '(en blanco)',
 }
 
 export const review: Record<string, string> = {
@@ -319,4 +337,7 @@ export const review: Record<string, string> = {
     'Safety warning before leaving the shell; "responder por él" for "vouch for it".',
   "This site's connection isn't private. Don't type a password or card number there.":
     'Security warning for http: links; confirm tone.',
+  'Post this to the town as @{handle}?':
+    'Consent question before an app writes a shared record for the resident. "Publicar en el pueblo" for "post to the town"; confirm.',
+  'Your handle is attached automatically': '"Nombre de usuario" for handle; check it matches the identity screens.',
 }

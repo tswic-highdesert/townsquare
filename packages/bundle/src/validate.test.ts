@@ -316,6 +316,22 @@ describe('defines', () => {
     const result = validateBundle(bundle({}, withDefine as never), { existingTypes: existing })
     expect(result.ok, JSON.stringify(errorCodes(result))).toBe(true)
   })
+
+  it('warns, without refusing, when a new kind looks like one the town has', () => {
+    const existing = new Map([
+      [
+        'taco_votes_weekly',
+        {
+          type: 'taco_votes_weekly',
+          label: 'Weekly taco votes',
+          schema: { spot: { type: 'string' as const, required: true } },
+        },
+      ],
+    ])
+    const result = validateBundle(bundle({}, withDefine as never), { existingTypes: existing })
+    expect(result.ok).toBe(true)
+    expect(warnCodes(result)).toContain('defines_similar')
+  })
 })
 
 describe('content addressing', () => {

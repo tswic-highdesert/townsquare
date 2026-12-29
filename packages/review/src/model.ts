@@ -147,13 +147,27 @@ export interface RecordTypeRow {
   label: string
   schema: Record<string, unknown>
   definedByCreationId: string | null
+  /**
+   * False while moderators have paused adding and editing this kind
+   * (issue #7, question 24, using the `write_open` column set aside for it).
+   */
+  writeOpen: boolean
   recordCount: number
 }
 
 export interface RecordTypeStore {
   list(townId: string): Promise<RecordTypeRow[]>
-  /** First definer wins and owns nothing. Additive evolution only. */
-  define(row: Omit<RecordTypeRow, 'recordCount'>, now: number): Promise<void>
+  get(townId: string, type: string): Promise<RecordTypeRow | null>
+  /** First definer wins and owns nothing. A second definition is a no-op. */
+  define(row: Omit<RecordTypeRow, 'recordCount' | 'writeOpen'>, now: number): Promise<void>
+  /**
+   * Replace a kind's schema with its grown version (issue #7, question 19).
+   *
+   * Only ever called with the output of `mergeDefines`, after
+   * `checkDefinesCompatible` passed, so the change is additive.
+   */
+  extend(townId: string, type: string, schema: Record<string, unknown>, now: number): Promise<void>
+  setWriteOpen(townId: string, type: string, open: boolean): Promise<void>
 }
 
 /** Everything the reviewer needs the sandbox to do. */

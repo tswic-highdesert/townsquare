@@ -68,6 +68,28 @@ export interface StorageSource {
   set(key: string, value: unknown): Promise<void>
 }
 
+/**
+ * Shared town records (issue #7), answered by `/api/bridge/records/*`.
+ *
+ * The manifest was already checked by `checkCall`; the server checks the act
+ * token's grants again, and checks the resident too. A source raises
+ * `BridgeCallError` for answers the guest is meant to see (`conflict`,
+ * `invalid_record`, `not_verified` and so on).
+ */
+export interface RecordsSource {
+  list(type: string, opts?: Record<string, unknown>): Promise<unknown>
+  get(type: string, id: string): Promise<unknown>
+  create(type: string, data: Record<string, unknown>): Promise<unknown>
+  update(
+    type: string,
+    id: string,
+    patch: Record<string, unknown>,
+    opts?: { expectedVersion?: number; status?: 'active' | 'stale' },
+  ): Promise<unknown>
+  history(type: string, id: string): Promise<unknown>
+  report(type: string, id: string, reason: string, detail?: string): Promise<unknown>
+}
+
 /** Handled locally, in the host page, with no round trip. */
 export interface FrameControls {
   ready(): void
@@ -94,16 +116,22 @@ export interface BridgeContext {
   identity?: IdentitySource
   /** Absent until the shell can mint an act token. */
   storage?: StorageSource
+  /** Absent until the shell can mint an act token. */
+  records?: RecordsSource
   frame: FrameControls
   limiter?: RateLimiter
   /** Surfaced to the shell for the incident log. */
   onIncident?(kind: string, detail: Record<string, unknown>): void
 }
 
-/** Cost in tokens. Writes are expensive because they are durable and attributed. */
+/**
+ * Cost in tokens, for methods that share a bucket with cheaper ones.
+ *
+ * Record writes are not here: they already draw from their own tight `write`
+ * bucket (a burst of 5). They once cost 10 each, more than that bucket can ever
+ * hold, which refused every write before it left the page.
+ */
 const COSTS: Readonly<Partial<Record<Method, number>>> = Object.freeze({
-  'records.create': 10,
-  'records.update': 10,
   'storage.set': 5,
 })
 
@@ -239,15 +267,40 @@ export class Bridge {
         return null
       }
 
-      // Records arrive in Phase 8. Until then they must fail as
-      // *unimplemented*, not as permission failures: a builder who declared
-      // the permission correctly should not be told they did not.
+      // Without a records source these fail as *unimplemented*, not as
+      // permission failures: a builder who declared the permission correctly
+      // should not be told they did not.
       case 'records.list':
       case 'records.get':
       case 'records.create':
       case 'records.update':
       case 'records.history':
-        throw new NotYetError(method)
+      case 'records.report': {
+        const records = this.ctx.records
+        if (!records) throw new NotYetError(method)
+        // Tuples, already checked against the method table's schema.
+        const args = params as [string, ...unknown[]]
+        const type = args[0]
+        switch (method) {
+          case 'records.list':
+            return records.list(type, args[1] as Record<string, unknown> | undefined)
+          case 'records.get':
+            return records.get(type, args[1] as string)
+          case 'records.create':
+            return records.create(type, args[1] as Record<string, unknown>)
+          case 'records.update':
+            return records.update(
+              type,
+              args[1] as string,
+              args[2] as Record<string, unknown>,
+              args[3] as { expectedVersion?: number; status?: 'active' | 'stale' } | undefined,
+            )
+          case 'records.history':
+            return records.history(type, args[1] as string)
+          case 'records.report':
+            return records.report(type, args[1] as string, args[2] as string, args[3] as string | undefined)
+        }
+      }
     }
   }
 }

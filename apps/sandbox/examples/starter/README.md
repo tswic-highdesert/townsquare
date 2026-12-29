@@ -76,15 +76,16 @@ the shell's data source in `apps/web/src/townData.ts` still answers it with
 empty lists. Until it is built, read events with
 `town.items({ type: 'event' })` and bucket them yourself.
 
-### Records are not built yet
+### Records use practice data locally
 
-`records.list`, `records.get`, `records.create`, `records.update` and
-`records.history` are part of the documented SDK and the manifest accepts
-`read`, `write` and `defines` today, but the host does not serve them yet.
-Every `records.*` call currently fails with "not available yet in this town"
-(see `NotYetError` in `packages/host/src/bridge.ts`). Design your data model
-against the documented shape, and expect to wire the calls once write-back
-ships. This starter does not fake it.
+`records.*` works. To try it, add a kind under `defines` and list it under
+`permissions.write`, then restart the API. On your own computer, every kind an
+example defines starts with five made-up practice records, and anything you add
+or edit is thrown away on restart, so you can experiment freely. Set
+`TOWNSQUARE_PRACTICE_RECORDS=0` to keep records between restarts instead.
+
+Writing needs a signed-in, verified resident, and the first write from an app
+asks that resident whether the app may add to the town's records for them.
 
 ## Read next
 

@@ -1590,3 +1590,38 @@
 .cr-screen .cr-footnote { font-size: .8125rem; line-height: 1.6; }
 .cr-screen .cr-touch-item { font-size: .75rem; letter-spacing: 0; }
 @media (max-width: 620px) { .cr-screen.shell { padding: 28px 20px 48px; } .cr-local-tools { grid-template-columns: minmax(0,1fr); gap: 32px; } .cr-tool-art { height: 180px; } }
+
+/* ── write consent ──────────────────────────────────────────────────────── */
+
+.cr-consent-payload dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--ts-space-1) var(--ts-space-3);
+  margin: var(--ts-space-1) 0 0;
+  max-height: 14em;
+  overflow: auto;
+}
+.cr-consent-payload dl > div { display: contents; }
+.cr-consent-payload dt {
+  font-family: var(--ts-font-mono);
+  font-size: 12px;
+  color: var(--ts-quiet);
+}
+.cr-consent-payload dd {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--ts-ink);
+  overflow-wrap: anywhere;
+}
+
+.cr-consent-note {
+  display: flex;
+  gap: var(--ts-space-2);
+  align-items: flex-start;
+  margin: var(--ts-space-3) 0 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--ts-ink);
+}
+.cr-consent-note > svg { flex: none; margin-top: 2px; color: var(--ts-quiet); }

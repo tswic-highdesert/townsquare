@@ -26,6 +26,7 @@ import {
   MemoryContributionStore,
   MemoryDraftStore,
   MemoryRecordStore,
+  TownRecords,
   NoListingOwners,
   NoOrganisations,
 } from '@townsquare/contributions'
@@ -100,9 +101,11 @@ beforeEach(() => {
   identity = new Identity({ store, delivery })
   listing.hours = '11am to 8pm'
 
+  const recordStore = new MemoryRecordStore()
+
   contributions = new Contributions({
     contributions: new MemoryContributionStore(),
-    records: new MemoryRecordStore(),
+    records: recordStore,
     attempts: new MemoryAttemptLog(),
     orgs: new NoOrganisations(),
     ownership: new NoListingOwners(),
@@ -133,6 +136,7 @@ beforeEach(() => {
 
   reviewRoutes = createReviewRoutes({
     identity,
+    records: new TownRecords({ records: recordStore, kinds: { async get() { return null }, async setWriteOpen() {} } }),
     review: new Review({
       submissions: new MemorySubmissionStore(),
       creations,
