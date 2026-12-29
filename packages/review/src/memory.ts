@@ -10,7 +10,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Manifest } from '@townsquare/manifest'
 import type { ModerationEntry, ModerationLogStore } from './moderation.js'
-import type { NewReport, Report, ReportResolution, ReportStore } from './reports.js'
+import type { NewReport, Report, ReportResolution, ReportStore, ReportTargetType } from './reports.js'
 import type {
   Creation,
   CreationStore,
@@ -221,7 +221,7 @@ export class MemoryReportStore implements ReportStore {
       .map((r) => ({ ...r }))
   }
 
-  async forTarget(targetType: 'creation', targetId: string): Promise<Report[]> {
+  async forTarget(targetType: ReportTargetType, targetId: string): Promise<Report[]> {
     return [...this.rows.values()]
       .filter((r) => r.targetType === targetType && r.targetId === targetId)
       .sort((a, b) => a.createdAt - b.createdAt)
@@ -230,7 +230,7 @@ export class MemoryReportStore implements ReportStore {
 
   async openByReporterForTarget(
     reporterId: string,
-    targetType: 'creation',
+    targetType: ReportTargetType,
     targetId: string,
   ): Promise<Report | null> {
     for (const row of this.rows.values()) {
@@ -298,11 +298,28 @@ export class MemoryRecordTypeStore implements RecordTypeStore {
     return [...this.rows.values()].filter((r) => r.townId === townId).map((r) => ({ ...r }))
   }
 
-  async define(row: Omit<RecordTypeRow, 'recordCount'>, _now: number): Promise<void> {
+  async get(townId: string, type: string): Promise<RecordTypeRow | null> {
+    const row = this.rows.get(this.key(townId, type))
+    return row ? { ...row } : null
+  }
+
+  async define(row: Omit<RecordTypeRow, 'recordCount' | 'writeOpen'>, _now: number): Promise<void> {
     const key = this.key(row.townId, row.type)
     // First definer wins. A second definition is not an error and not an
     // overwrite: the type is the town's, and the second creation simply uses it.
     if (this.rows.has(key)) return
-    this.rows.set(key, { ...row, recordCount: 0 })
+    this.rows.set(key, { ...row, writeOpen: true, recordCount: 0 })
+  }
+
+  async extend(townId: string, type: string, schema: Record<string, unknown>, _now: number): Promise<void> {
+    const key = this.key(townId, type)
+    const row = this.rows.get(key)
+    if (row) this.rows.set(key, { ...row, schema })
+  }
+
+  async setWriteOpen(townId: string, type: string, open: boolean): Promise<void> {
+    const key = this.key(townId, type)
+    const row = this.rows.get(key)
+    if (row) this.rows.set(key, { ...row, writeOpen: open })
   }
 }

@@ -92,6 +92,7 @@ export const strings: Record<string, Entry> = {
   impersonation: 'suplantación',
   spam: 'spam',
   broken: 'no funciona',
+  wrong: 'incorrecto',
   other: 'otro',
 
   // Review.tsx: one live creation

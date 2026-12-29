@@ -6,7 +6,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Identity, publicUser } from '@townsquare/identity'
-import { Contributions, Drafts, NoOrganisations, NoListingOwners } from '@townsquare/contributions'
+import { Contributions, Drafts, NoOrganisations, NoListingOwners, TownRecords } from '@townsquare/contributions'
 import { Saves } from '@townsquare/saves'
 import { CreationStorage, MemoryStorageStore } from '@townsquare/storage'
 import { MemoryCreationStore, MemorySubmissionStore, MemoryRecordTypeStore, MemoryReportStore, MemoryModerationLogStore, Review, Reports, Moderation } from '@townsquare/review'
@@ -55,6 +55,7 @@ async function harness(path: string) {
     createSavesRoutes({ identity, saves: new Saves({ store: new SqliteSaveStore(database) }), listBuilt: async () => [], shellOrigin: ORIGIN, townId: TOWN }),
     createContributionRoutes({ identity, contributions, drafts: new Drafts({ store: new SqliteDraftStore(database) }), shellOrigin: ORIGIN, townId: TOWN, timezone: 'America/Chicago' }),
     createReviewRoutes({ identity, contributions, shellOrigin: ORIGIN, townId: TOWN,
+      records: new TownRecords({ records, kinds: { async get() { return null }, async setWriteOpen() {} } }),
       review: new Review({ submissions: new MemorySubmissionStore(), creations, recordTypes: new MemoryRecordTypeStore(), publisher }),
       reports: new Reports({ reports, targets: { async creationBySlug() { return null } } }),
       moderation: new Moderation({ creations, publisher, reports, log: new MemoryModerationLogStore() }),

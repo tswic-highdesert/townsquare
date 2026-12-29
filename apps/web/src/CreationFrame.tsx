@@ -12,12 +12,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { CreationHost, openOutboundLink, type ErrorReason, type HostState } from '@townsquare/host'
 import type { Manifest } from '@townsquare/manifest'
 import type { OutboundLink } from '@townsquare/shared'
-import { createActTokenHolder } from './actToken.js'
+import { createActTokenHolder, type WriteConsentRequest } from './actToken.js'
 import { createTownData } from './townData.js'
 import { Icon, type IconName } from './Icon.js'
 import { Button } from './ui/index.js'
 import { msg, t } from './i18n/index.js'
 import { LeavingDialog } from './creations/LeavingDialog.js'
+import { WriteConsentDialog } from './creations/WriteConsentDialog.js'
 import './creations/creations.css'
 
 export interface CreationFrameProps {
@@ -59,6 +60,14 @@ export function CreationFrame(props: CreationFrameProps) {
   const [leaving, setLeaving] = useState<{ link: OutboundLink; answer(): void } | null>(null)
   const leavingRef = useRef(leaving)
   leavingRef.current = leaving
+  // The write-consent question, asked the first time this app writes a record
+  // for the resident. Resolved with their answer.
+  const [consent, setConsent] = useState<{
+    request: WriteConsentRequest
+    answer(allowed: boolean): void
+  } | null>(null)
+  const consentRef = useRef(consent)
+  consentRef.current = consent
   const stackRef = useRef<HTMLDivElement | null>(null)
   const wasLeaving = useRef(false)
 
@@ -97,6 +106,11 @@ export function CreationFrame(props: CreationFrameProps) {
     setLeaving(null)
   }, [])
 
+  const closeConsent = useCallback((allowed: boolean) => {
+    consentRef.current?.answer(allowed)
+    setConsent(null)
+  }, [])
+
   const { onStateChange } = props
   useEffect(() => {
     const el = mountRef.current
@@ -106,7 +120,12 @@ export function CreationFrame(props: CreationFrameProps) {
     // gets a fresh token, which is also what makes signing in or out mid-visit
     // take effect: the frame is rebuilt and the new token carries the new
     // subject.
-    const act = createActTokenHolder(props.slug)
+    const act = createActTokenHolder(props.slug, {
+      askWriteConsent: (request) =>
+        new Promise<boolean>((answer) => {
+          setConsent({ request, answer })
+        }),
+    })
 
     const host = new CreationHost(el, {
       guestOrigin: props.guestOrigin,
@@ -118,6 +137,7 @@ export function CreationFrame(props: CreationFrameProps) {
         town: createTownData(props.town.id),
         identity: act.identity,
         storage: act.storage,
+        records: act.records,
       },
       onStateChange: (next) => {
         setState(next)
@@ -143,6 +163,8 @@ export function CreationFrame(props: CreationFrameProps) {
       // creation withdraws the question rather than leaving it orphaned.
       leavingRef.current?.answer()
       setLeaving(null)
+      consentRef.current?.answer(false)
+      setConsent(null)
     }
     // `attempt` is in the deps so Try again rebuilds the whole host, and
     // `props.user` is in them so signing in re-mints under the new subject.
@@ -179,6 +201,13 @@ export function CreationFrame(props: CreationFrameProps) {
         link={leaving?.link ?? null}
         onStay={() => closeLeaving(false)}
         onGo={() => closeLeaving(true)}
+      />
+      <WriteConsentDialog
+        creationName={props.manifest.name}
+        handle={props.user?.handle ?? null}
+        request={consent?.request ?? null}
+        onDeny={() => closeConsent(false)}
+        onAllow={() => closeConsent(true)}
       />
       {state.name !== 'ready' && (
         <div className="cr-skeleton cr-skeleton-overlay" aria-busy="true">

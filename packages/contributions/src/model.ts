@@ -382,14 +382,42 @@ export interface ContributionStore {
 /** What a published contribution becomes. `business` is the corrected listing. */
 export type RecordType = 'event' | 'notice' | 'collection' | 'photo' | 'business'
 
+/**
+ * Where a record stands. There is no delete.
+ *
+ * `stale` is something that has simply passed or stopped being true (a camera
+ * taken down), and any verified resident can say so. `hidden` is a moderator's
+ * call, and to every app a hidden record does not exist.
+ */
+export type RecordStatus = 'active' | 'stale' | 'hidden'
+
+/**
+ * A record waiting on a moderator's look, without being taken down.
+ *
+ * Set when the creation it came through is shut off (issue #7, question 9): the
+ * residents' contributions stay visible, and a moderator reviews them.
+ */
+export interface RecordFlag {
+  reason: string
+  /** The creation whose shutdown raised it, when one did. */
+  creationId: string | null
+  at: number
+}
+
 export interface TownRecord {
   id: string
   townId: string
-  type: RecordType
+  /**
+   * One of the town's built-in kinds for contributions and corrections, or a
+   * kind a creation introduced (`flock_camera`). One store holds both, so
+   * moderators get one history and one undo for everything (issue #7, T1).
+   */
+  type: string
   data: Record<string, unknown>
   currentVersion: number
-  /** There is no delete. `stale` is for something that has simply passed. */
-  status: 'active' | 'stale' | 'hidden'
+  status: RecordStatus
+  /** Absent on rows written before flags existed, which reads as unflagged. */
+  flag?: RecordFlag | null
   /**
    * What this record shadows in an ingested source, when it shadows one.
    *
@@ -420,12 +448,56 @@ export interface RecordVersion {
   revertedFrom: number | null
   /** The proposal this version came out of, when it came out of one. */
   contributionId: string | null
+  /**
+   * The record's status as of this version. Marking something out of date, or
+   * a moderator hiding it, is a version like any edit, so the history says who
+   * did it. Absent on rows written before status was versioned: `active`.
+   */
+  status?: RecordStatus
+  /** Why, when a moderator acted. Shown in the history beside the change. */
+  note?: string | null
   createdAt: number
+}
+
+/** What a new version carries. `status` and `note` default to unchanged and none. */
+export interface NewVersion {
+  data: Record<string, unknown>
+  author: Attribution
+  revertedFrom: number | null
+  contributionId: string | null
+  status?: RecordStatus
+  note?: string | null
+  /**
+   * Refuse the write unless the record is still at this version.
+   *
+   * Checked inside the store's own write, so two edits racing each other
+   * cannot both start from the same version and both land.
+   */
+  expectedVersion?: number
+}
+
+/** Thrown by `addVersion` when `expectedVersion` no longer holds. */
+export class VersionConflictError extends Error {
+  constructor(readonly recordId: string, readonly expected: number, readonly actual: number) {
+    super(`record ${recordId} is at version ${actual}, not ${expected}`)
+    this.name = 'VersionConflictError'
+  }
+}
+
+/** A page of one kind, oldest change first so a bookmark never skips a row. */
+export interface RecordPageQuery {
+  /** Only records changed after this instant (epoch ms). */
+  since?: number
+  /** Include `stale` records. `hidden` ones are never returned. */
+  includeStale: boolean
+  limit: number
+  /** Resume after this row, from the previous page's last item. */
+  after?: { updatedAt: number; id: string }
 }
 
 export interface NewRecord {
   townId: string
-  type: RecordType
+  type: string
   data: Record<string, unknown>
   sourceRef: string | null
   author: Attribution
@@ -437,20 +509,48 @@ export interface RecordStore {
   /** The shadow record for an ingested listing, if one has been started. */
   bySourceRef(townId: string, sourceRef: string): Promise<TownRecord | null>
   create(input: NewRecord, now: number): Promise<{ record: TownRecord; version: RecordVersion }>
-  /** Appends a version and moves `currentVersion`. Never replaces one. */
-  addVersion(
-    recordId: string,
-    input: {
-      data: Record<string, unknown>
-      author: Attribution
-      revertedFrom: number | null
-      contributionId: string | null
-    },
-    now: number,
-  ): Promise<RecordVersion>
+  /**
+   * Appends a version and moves `currentVersion`. Never replaces one.
+   *
+   * @throws VersionConflictError when `expectedVersion` is given and stale.
+   */
+  addVersion(recordId: string, input: NewVersion, now: number): Promise<RecordVersion>
   /** Oldest first. Superseded versions are kept, always. */
   versions(recordId: string): Promise<RecordVersion[]>
-  list(townId: string, type: RecordType): Promise<TownRecord[]>
+  /** Active records of one kind, newest change first. */
+  list(townId: string, type: string): Promise<TownRecord[]>
+  /** One page of a kind, ordered by (updatedAt, id) ascending. */
+  page(townId: string, type: string, query: RecordPageQuery): Promise<TownRecord[]>
+  /** Set or clear the review flag. Not a version: it changes nothing anyone reads. */
+  setFlag(recordId: string, flag: RecordFlag | null): Promise<void>
+  /** Flagged records in a town, oldest flag first. */
+  flagged(townId: string): Promise<TownRecord[]>
+  /** Ids of every record with a version written through this creation. */
+  touchedByCreation(creationId: string): Promise<string[]>
+}
+
+/**
+ * A kind of record, as the town holds it.
+ *
+ * A port, because the kinds are registered by the review queue at publish time
+ * (`packages/review`), which this package does not import.
+ */
+export interface RecordKind {
+  townId: string
+  type: string
+  label: string
+  /** `FieldSpec`s from `@townsquare/manifest`, keyed by field name. */
+  schema: Record<string, unknown>
+  /**
+   * False while moderators have paused adding and editing this kind
+   * (issue #7, question 24). Reading is never paused.
+   */
+  writeOpen: boolean
+}
+
+export interface RecordKindDirectory {
+  get(townId: string, type: string): Promise<RecordKind | null>
+  setWriteOpen(townId: string, type: string, open: boolean): Promise<void>
 }
 
 // ── ports onto things this package deliberately does not own ────────────────

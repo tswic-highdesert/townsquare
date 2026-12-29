@@ -39,6 +39,7 @@ export const METHODS = [
   'records.create',
   'records.update',
   'records.history',
+  'records.report',
 
   'storage.get',
   'storage.set',

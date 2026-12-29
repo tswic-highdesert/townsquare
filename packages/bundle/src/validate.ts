@@ -15,7 +15,8 @@
  *              validator that cries wolf gets routed around.
  */
 
-import { parseManifest, checkDefinesCompatible, type Manifest, type Defines } from '@townsquare/manifest'
+import { parseManifest, checkDefinesCompatible,
+  similarKinds, type Manifest, type Defines } from '@townsquare/manifest'
 import { BUNDLE_LIMITS } from './limits.js'
 import { checkBundlePath, extensionOf } from './paths.js'
 
@@ -185,6 +186,19 @@ export function validateBundle(
     for (const def of manifest.defines) {
       for (const issue of checkDefinesCompatible(def, opts.existingTypes.get(def.type))) {
         err(MANIFEST_PATH, 'defines_incompatible', `${issue.path}: ${issue.message}`)
+      }
+      // A new kind that looks like one the town has (issue #7, T15). A warning,
+      // because only a person can tell `flock_camera` from `traffic_camera`.
+      if (!opts.existingTypes.has(def.type)) {
+        for (const match of similarKinds(def, opts.existingTypes.values())) {
+          warn(
+            MANIFEST_PATH,
+            'defines_similar',
+            `defines "${def.type}", but the town already has "${match.type}" (${match.why}). ` +
+              `If it is the same thing, list "${match.type}" under permissions.read/write instead ` +
+              'of defining a new kind: two kinds for one fact split the data for good.',
+          )
+        }
       }
     }
   } else if (manifest.defines.length > 0) {

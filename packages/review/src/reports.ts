@@ -40,7 +40,17 @@ import { ReviewError } from './service.js'
  * written yet. `broken` is here because a dead creation is the most common
  * real complaint and the one a moderator can actually fix.
  */
-export type ReportReason = 'illegal' | 'security' | 'impersonation' | 'spam' | 'broken' | 'other'
+export type ReportReason =
+  | 'illegal'
+  | 'security'
+  | 'impersonation'
+  | 'spam'
+  | 'broken'
+  | 'wrong'
+  | 'other'
+
+/** What a report is about. A record can be reported from inside an app (issue #7, question 10). */
+export type ReportTargetType = 'creation' | 'record'
 
 export const REPORT_REASONS: readonly ReportReason[] = [
   'illegal',
@@ -48,6 +58,16 @@ export const REPORT_REASONS: readonly ReportReason[] = [
   'impersonation',
   'spam',
   'broken',
+  'wrong',
+  'other',
+]
+
+/** The reasons that make sense for one record: it is wrong, or it should not be there. */
+export const RECORD_REPORT_REASONS: readonly ReportReason[] = [
+  'wrong',
+  'spam',
+  'impersonation',
+  'illegal',
   'other',
 ]
 
@@ -60,8 +80,7 @@ export interface Report {
   /** Verified, always. Attribution is the whole reason reports are usable. */
   reporterId: string
   reporterHandle: string
-  /** Only creations for now. Records and users get one when they exist. */
-  targetType: 'creation'
+  targetType: ReportTargetType
   targetId: string
   /** Denormalised so a resolved report still reads as something after a rename. */
   targetLabel: string
@@ -80,7 +99,7 @@ export interface NewReport {
   townId: string
   reporterId: string
   reporterHandle: string
-  targetType: 'creation'
+  targetType: ReportTargetType
   targetId: string
   targetLabel: string
   targetVersion: string | null
@@ -94,11 +113,11 @@ export interface ReportStore {
   /** Oldest first: the person who waited longest is looked at first. */
   open(townId: string): Promise<Report[]>
   /** Every report against one target, resolved ones included. */
-  forTarget(targetType: 'creation', targetId: string): Promise<Report[]>
+  forTarget(targetType: ReportTargetType, targetId: string): Promise<Report[]>
   /** Mirrors `reports_open_dup_uq`: at most one, and null when there is none. */
   openByReporterForTarget(
     reporterId: string,
-    targetType: 'creation',
+    targetType: ReportTargetType,
     targetId: string,
   ): Promise<Report | null>
   countByReporterSince(reporterId: string, since: number): Promise<number>
@@ -182,12 +201,7 @@ export class Reports {
       version?: string | null
     },
   ): Promise<FiledReport> {
-    if (!reporter.verified) {
-      throw new ReviewError(
-        'forbidden',
-        'reporting is for verified residents: a report is a claim made by someone who lives here',
-      )
-    }
+    this.checkReporter(reporter)
     if (!REPORT_REASONS.includes(input.reason)) {
       throw new ReviewError('invalid', `reason must be one of ${REPORT_REASONS.join(', ')}`)
     }
@@ -195,13 +209,70 @@ export class Reports {
     const target = await this.opts.targets.creationBySlug(input.townId, input.slug)
     if (!target) throw new ReviewError('not_found', 'no such creation')
 
+    return this.fileAgainst(reporter, {
+      townId: input.townId,
+      targetType: 'creation',
+      targetId: target.id,
+      targetLabel: target.name,
+      targetVersion: input.version?.trim() || null,
+      reason: input.reason,
+      detail: input.detail ?? null,
+    })
+  }
+
+  /**
+   * File a report against one shared record (issue #7, question 10).
+   *
+   * The caller has already found the record and checked the resident could see
+   * it; `label` says what it is and which app it was seen in, so a moderator
+   * reads "Flock camera, seen in Camera Map" rather than an id.
+   */
+  async fileRecord(
+    reporter: ReporterIdentity,
+    input: {
+      townId: string
+      recordId: string
+      label: string
+      version: number
+      reason: ReportReason
+      detail?: string | null
+    },
+  ): Promise<FiledReport> {
+    this.checkReporter(reporter)
+    if (!RECORD_REPORT_REASONS.includes(input.reason)) {
+      throw new ReviewError('invalid', `reason must be one of ${RECORD_REPORT_REASONS.join(', ')}`)
+    }
+    return this.fileAgainst(reporter, {
+      townId: input.townId,
+      targetType: 'record',
+      targetId: input.recordId,
+      targetLabel: input.label,
+      targetVersion: String(input.version),
+      reason: input.reason,
+      detail: input.detail ?? null,
+    })
+  }
+
+  private checkReporter(reporter: ReporterIdentity): void {
+    if (!reporter.verified) {
+      throw new ReviewError(
+        'forbidden',
+        'reporting is for verified residents: a report is a claim made by someone who lives here',
+      )
+    }
+  }
+
+  private async fileAgainst(
+    reporter: ReporterIdentity,
+    target: Omit<NewReport, 'reporterId' | 'reporterHandle'>,
+  ): Promise<FiledReport> {
     // The duplicate check comes before the cap, so a resident who clicks Report
     // twice is not told they have hit a limit. They have not; they have simply
     // already said this.
     const existing = await this.opts.reports.openByReporterForTarget(
       reporter.userId,
-      'creation',
-      target.id,
+      target.targetType,
+      target.targetId,
     )
     if (existing) return { report: existing, duplicate: true }
 
@@ -214,17 +285,12 @@ export class Reports {
       )
     }
 
-    const detail = (input.detail ?? '').trim().slice(0, MAX_DETAIL)
+    const detail = (target.detail ?? '').trim().slice(0, MAX_DETAIL)
     const report = await this.opts.reports.create(
       {
-        townId: input.townId,
+        ...target,
         reporterId: reporter.userId,
         reporterHandle: reporter.handle,
-        targetType: 'creation',
-        targetId: target.id,
-        targetLabel: target.name,
-        targetVersion: input.version?.trim() || null,
-        reason: input.reason,
         detail: detail || null,
       },
       now,

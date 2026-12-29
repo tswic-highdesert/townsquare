@@ -8,7 +8,8 @@ import {
   NoListingOwners,
   NoOrganisations,
 } from './memory.js'
-import type { Contributor, ListingLookup, Moderator, OrgDirectory } from './model.js'
+import type { Contributor, ListingLookup, Moderator, OrgDirectory, RecordStore } from './model.js'
+import { TownRecords } from './townRecords.js'
 
 const TOWN = 'russellville-ar'
 const MONDAY = Date.UTC(2026, 5, 8, 15, 0) // 8 June 2026, 10am in the town
@@ -378,10 +379,18 @@ describe('the pause', () => {
   })
 })
 
+/** The one undo for every record lives in `TownRecords` (issue #7, T1). */
+function undo(records: RecordStore): TownRecords {
+  return new TownRecords({
+    records,
+    kinds: { async get() { return null }, async setWriteOpen() {} },
+  })
+}
+
 describe('history, and putting a version back', () => {
-  it('reverts forward, keeping the version it replaced', async () => {
+  it('reverts a correction forward, keeping the version it replaced', async () => {
     const listings = new Listings({ 'lib': { hours: '1pm to 5pm' } })
-    const { service } = harness({ listings })
+    const { service, records } = harness({ listings })
 
     const { contribution } = await service.submit(dana, {
       townId: TOWN,
@@ -397,7 +406,7 @@ describe('history, and putting a version back', () => {
     })
     const { record } = await service.decide(mod, contribution.id, 'approve', 'Looks right.')
 
-    const reverted = await service.revert(
+    const reverted = await undo(records).revert(
       mod,
       record!.id,
       1,
@@ -413,7 +422,7 @@ describe('history, and putting a version back', () => {
   })
 
   it('will not revert to the version already on the record', async () => {
-    const { service, records } = harness()
+    const { records } = harness()
     const created = await records.create(
       {
         townId: TOWN,
@@ -425,7 +434,9 @@ describe('history, and putting a version back', () => {
       },
       MONDAY,
     )
-    await expect(service.revert(mod, created.record.id, 1, 'because')).rejects.toMatchObject({
+    await expect(
+      undo(records).revert(mod, created.record.id, 1, 'because'),
+    ).rejects.toMatchObject({
       code: 'conflict',
     })
   })

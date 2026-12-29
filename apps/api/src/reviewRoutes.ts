@@ -20,7 +20,12 @@
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Identity } from '@townsquare/identity'
-import { ContributionError, type Contributions } from '@townsquare/contributions'
+import {
+  ContributionError,
+  RecordError,
+  type Contributions,
+  type TownRecords,
+} from '@townsquare/contributions'
 import {
   ReviewError,
   type Decision,
@@ -46,6 +51,13 @@ export interface ReviewRoutesConfig {
    * information as who reported whom.
    */
   contributions: Contributions
+  /**
+   * Shared town records: undo, flags, hiding, pausing a kind (issue #7).
+   *
+   * The one undo for every record, whether a resident's correction or an
+   * app's write put the version there (T1).
+   */
+  records: TownRecords
   shellOrigin: string
   townId: string
 }
@@ -274,7 +286,7 @@ export function createReviewRoutes(cfg: ReviewRoutesConfig) {
           return true
         }
         sendJson(res, {
-          version: await cfg.contributions.revert(
+          version: await cfg.records.revert(
             reviewer,
             revertRecord[1]!,
             version,
@@ -283,7 +295,53 @@ export function createReviewRoutes(cfg: ReviewRoutesConfig) {
         })
         return true
       }
+
+      // ── shared town records ───────────────────────────────────────────────
+
+      {
+        const records = cfg.records
+        if (path === '/api/review/records/flagged' && method === 'GET') {
+          sendJson(res, { items: await records.flagged(reviewer, cfg.townId) })
+          return true
+        }
+
+        const recordHistory = new RegExp(`^/api/review/records/${ID}/history$`).exec(path)
+        if (recordHistory && method === 'GET') {
+          sendJson(res, await records.moderatorHistory(reviewer, recordHistory[1]!))
+          return true
+        }
+
+        const hide = new RegExp(`^/api/review/records/${ID}/(hide|unhide)$`).exec(path)
+        if (hide && method === 'POST') {
+          const body = await readFields(req)
+          sendJson(
+            res,
+            await records.setHidden(reviewer, hide[1]!, hide[2] === 'hide', str(body, 'note').slice(0, 4000)),
+          )
+          return true
+        }
+
+        const clear = new RegExp(`^/api/review/records/${ID}/clear-flag$`).exec(path)
+        if (clear && method === 'POST') {
+          await records.clearFlag(reviewer, clear[1]!)
+          sendJson(res, { ok: true })
+          return true
+        }
+
+        const kind = /^\/api\/review\/record-kinds\/([a-z][a-z0-9_]{2,39})\/(pause|resume)$/.exec(path)
+        if (kind && method === 'POST') {
+          await records.setKindOpen(reviewer, cfg.townId, kind[1]!, kind[2] === 'resume')
+          sendJson(res, { ok: true })
+          return true
+        }
+      }
     } catch (err) {
+      if (err instanceof RecordError) {
+        const status =
+          err.code === 'not_found' ? 404 : err.code === 'forbidden' ? 403 : err.code === 'conflict' ? 409 : 400
+        sendJson(res, { error: err.code, message: err.message }, status)
+        return true
+      }
       if (err instanceof ReviewError) {
         sendJson(res, { error: err.code, message: err.message }, STATUS[err.code])
         return true

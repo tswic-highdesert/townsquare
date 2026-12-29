@@ -123,6 +123,28 @@ describe('permission enforcement', () => {
     expect(res).toMatchObject({ ok: false, error: { code: 'unavailable' } })
   })
 
+  it('lets a first write through to the records source', async () => {
+    const created: unknown[] = []
+    const b = bridge({
+      user: { handle: 'maya', verified: true },
+      manifest: manifestWith(
+        { read: ['taco_vote'], write: ['taco_vote'] },
+        { defines: [{ type: 'taco_vote', label: 'Taco vote', schema: { spot: { type: 'string' } } }] },
+      ),
+      records: {
+        async list() { return { items: [], nextCursor: null } },
+        async get() { return null },
+        async create(type, data) { created.push([type, data]); return { id: 'r1', version: 1 } },
+        async update() { return null },
+        async history() { return [] },
+        async report() { return { reported: true, duplicate: false } },
+      },
+    })
+    const res = await b.handle(req('records.create', ['taco_vote', { spot: 'El Sol' }]))
+    expect(res).toMatchObject({ ok: true, result: { id: 'r1' } })
+    expect(created).toEqual([['taco_vote', { spot: 'El Sol' }]])
+  })
+
   it('says unavailable, not permission_denied, for a correctly declared capability that is not built yet', async () => {
     const b = bridge({ manifest: manifestWith({ read: ['taco_vote'], write: ['taco_vote'] },
       { defines: [{ type: 'taco_vote', label: 'Taco vote', schema: { spot: { type: 'string' } } }] }) })
@@ -407,8 +429,11 @@ describe('rate limiting', () => {
     let reads = 0
     while (limiter.take('town.info') === null) reads++
     let writes = 0
-    while (limiter.take('records.create', 10) === null) writes++
+    while (limiter.take('records.create') === null) writes++
     expect(writes).toBeLessThan(reads)
+    // A fresh app can still write at all. Costing a write more than the bucket
+    // holds once made this zero, and `0 < reads` hid it.
+    expect(writes).toBeGreaterThan(0)
   })
 
   it('keeps the buckets separate, so heavy reading cannot starve a write', () => {

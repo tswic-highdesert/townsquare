@@ -207,6 +207,38 @@ describe('approval', () => {
     expect(types[0]!.definedByCreationId).not.toBeNull()
   })
 
+  it('grows an existing kind for everyone when a later app adds an optional field', async () => {
+    await recordTypes.define(
+      {
+        townId: TOWN,
+        type: 'flock_camera',
+        label: 'Flock camera',
+        schema: { lat: { type: 'number', required: true } },
+        definedByCreationId: 'first-app',
+      },
+      clock.now,
+    )
+    const manifest = manifestFor({
+      permissions: { identity: 'handle', read: ['flock_camera'], write: ['flock_camera'] },
+      defines: [
+        {
+          type: 'flock_camera',
+          label: 'Plate camera',
+          schema: { lat: { type: 'number', required: true }, photo: { type: 'url' } },
+        },
+      ],
+    })
+    const submission = await review.submit(submissionFor(manifest))
+    await review.decide(MODERATOR, submission.id, 'approve', '')
+
+    const kind = await recordTypes.get(TOWN, 'flock_camera')
+    expect(kind).toMatchObject({ label: 'Flock camera', definedByCreationId: 'first-app', writeOpen: true })
+    expect(kind!.schema).toEqual({
+      lat: { type: 'number', required: true },
+      photo: { type: 'url', required: false },
+    })
+  })
+
   it('asks for changes when the town moved underneath a queued submission', async () => {
     const manifest = manifestFor({
       permissions: { identity: 'handle', read: ['flock_camera'], write: ['flock_camera'] },

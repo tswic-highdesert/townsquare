@@ -439,12 +439,26 @@ export const records = pgTable(
     currentVersion: integer('current_version').notNull().default(1),
     /** 'active' | 'stale' | 'hidden'. There is no delete. */
     status: text('status').notNull().default('active'),
+    /**
+     * The ingested listing this record shadows, for a directory correction.
+     * Null for a record an app added.
+     */
+    sourceRef: text('source_ref'),
+    /**
+     * Waiting on a moderator's look without being taken down: `{ reason,
+     * creationId, at }`. Set when the creation a record came through is shut
+     * off (issue #7, question 9). Not a version, because it changes nothing a
+     * resident reads.
+     */
+    flag: jsonb('flag').$type<Record<string, unknown> | null>(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => ({
     typeIdx: index('records_town_type_idx').on(t.townId, t.type, t.status),
     updatedIdx: index('records_town_type_updated_idx').on(t.townId, t.type, t.updatedAt),
+    sourceIdx: index('records_town_source_idx').on(t.townId, t.sourceRef),
+    flaggedIdx: index('records_flagged_idx').on(t.townId).where(sql`flag is not null`),
   }),
 )
 
@@ -486,6 +500,13 @@ export const recordVersions = pgTable(
     /** The proposal this version came out of, when it came out of one. */
     contributionId: uuid('contribution_id'),
     revertedFrom: integer('reverted_from'),
+    /**
+     * The record's status as of this version. Marking out of date and hiding
+     * are versions like any edit, so the history says who did them.
+     */
+    status: text('status').notNull().default('active'),
+    /** Why, when a moderator acted. Shown in the history beside the change. */
+    note: text('note'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => ({

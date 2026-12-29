@@ -127,7 +127,25 @@ existing type is rejected at validation, not at review, so nobody discovers it l
 
 The practical rule for builders: if a type already exists, list it under
 `permissions.read` and do **not** redefine it, and never invent a parallel type
-with a different name for the same thing.
+with a different name for the same thing. The town's kinds are public at
+`GET /api/record-kinds`.
+
+Settled on issue #7:
+
+- **Field types** are `string`, `number`, `boolean`, `date` (`"2026-07-04"`),
+  `url` (http or https), `choice` (with 2–50 `options`) and `location`
+  (`{ lat, lng }`). `maxLength` applies to `string` and `url` only; text with no
+  `maxLength` is capped at 2,000 characters.
+- **A kind becomes real when the creation is published**, not when it is
+  submitted. First published wins.
+- **Kinds grow for everyone.** A later creation that adds an optional field or a
+  choice option grows the kind for every app; the first definer's label stays.
+  Removing a choice option is refused like any other narrowing. A field another
+  app adds is always optional.
+- **Kinds stay when an app is removed**, along with their records.
+- **The built-in kinds are reserved.** `event`, `notice`, `story`, `business`,
+  `collection` and `photo` cannot be defined, read or written as records. Apps
+  read them through `town.*` and cannot change them.
 
 ### Correction on network access
 
@@ -207,15 +225,57 @@ is a platform feature, not a creation feature.
 ### `records`, shared town data a creation can write
 
 ```js
-await records.list('flock_camera', { since, limit, cursor })
-await records.get('flock_camera', id)
+await records.list('flock_camera', { since, limit, cursor, includeStale })
+// { items: [{ id, type, version, status, data, createdAt, updatedAt }], nextCursor }
+await records.get('flock_camera', id)            // or null
 
-await records.create('flock_camera', { lat, lng, note })
-await records.update('flock_camera', id, { note: 'removed 2026-07' })
+await records.create('flock_camera', { where: { lat, lng }, note })
+await records.update('flock_camera', id, { note: null })              // blank a field
+await records.update('flock_camera', id, {}, { status: 'stale' })     // out of date
+await records.update('flock_camera', id, { note }, { expectedVersion: 3 })
 
 await records.history('flock_camera', id)
-// [{ version, data, author, created_at, reverted_from }, ...]
+// [{ version, data, status, author: { handle, name }, app, revertedFrom, note, createdAt }, ...]
 ```
+
+What each call does, as decided on issue #7:
+
+- **Records carry no author.** `id`, `version`, `status`, `createdAt` and
+  `updatedAt` only. Who wrote what is in `history`, which only signed-in
+  residents can see (visitors get `unauthenticated`). Residents appear by
+  handle, organisations and sources by name, and every version names the app.
+- **Paging.** 50 per page by default, at most 200, in order of last change.
+  Out-of-date records are left out unless `includeStale: true`. `since` returns
+  everything changed after it, out-of-date records included, so a cached copy
+  can catch up. Hidden records never appear anywhere, `since` included.
+- **A missing record is `null`**, as is one a moderator hid and one whose type
+  does not match.
+- **Edits change only the fields they name.** `null` blanks an optional field;
+  a required field cannot be blanked. The whole record is checked as it will
+  look after the edit, and a field the kind does not have is refused, not
+  dropped. Two edits to different fields both land. With no `expectedVersion`
+  the platform retries a lost race; with one, a race is `conflict`.
+- **Any verified resident can mark a record out of date**, or mark it current
+  again, with `{ status }`.
+- **Limits.** About a page of text per record (4 KB of JSON, `too_large`
+  beyond it). 10 writes a minute per resident per app. Reads are limited too,
+  generously. Both answer `rate_limited` with `retryAfter`.
+- **Apps act only for residents.** A visitor cannot write.
+- **Residents are asked once per app.** The first time an app writes a record
+  for a verified resident, the town site asks them whether that app may add to
+  the town's records for them. Until they say yes the write is
+  `permission_denied` with `details: { consent: 'required' }`. The town site
+  shows the resident what the app is posting, field by field, and retries the
+  write for the app after a yes, so builders handle only a refusal. A yes is
+  kept on the server, per resident per app; a no lasts for the rest of that
+  visit. (Per app is the launch choice; per kind or per write can replace it
+  later.)
+- **Residents can report a record** with `records.report(type, id, reason,
+  detail?)`, for `wrong`, `spam`, `impersonation`, `illegal` or `other`. It
+  needs the type under `permissions.read` and a verified resident. The report
+  goes into the same queue as reports about apps, and the record is flagged for
+  moderators. It stays visible until a moderator acts. Reporting the same record
+  twice returns `duplicate: true`.
 
 **Every call takes the type explicitly, including the ones that look like they
 only need an id.** Permission is declared by type, so a bare id would force the
@@ -232,7 +292,9 @@ reads if the source does not say.
 There is no `records.delete`. Nothing is destroyed. Records go stale or hidden,
 and revert is a platform operation performed by the committee through a moderator
 API, not something a creation can invoke. This is what keeps light-touch
-moderation viable.
+moderation viable. Moderators can also hide a record, pause new records and
+edits for a whole kind, and work through records flagged for review. When an app
+is blocked, the records it wrote stay up and are flagged for a moderator.
 
 `records.update` is deliberately open: any verified resident may update any record
 of a type the creation declares. This is a wiki, which is the intent, but it is

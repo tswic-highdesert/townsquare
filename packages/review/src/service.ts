@@ -26,7 +26,7 @@
 import { randomUUID } from 'node:crypto'
 import { validateBundle, hashFiles, bundleDigest, type Finding } from '@townsquare/bundle'
 import { originKeyFromUuid } from '@townsquare/shared'
-import type { Defines, Manifest } from '@townsquare/manifest'
+import { mergeDefines, type Defines, type Manifest } from '@townsquare/manifest'
 import { diffManifests, grantsOf, isEscalation, type ManifestDiff, type PermissionChange } from './diff.js'
 import type {
   Creation,
@@ -370,10 +370,24 @@ export class Review {
     }
 
     // 4. Record types this version introduces. First definer wins and owns
-    //    nothing, so a type someone else already defined is simply reused.
-    const known = new Set(townTypes.map((t) => t.type))
+    //    nothing, so a type someone else already defined is reused, and any
+    //    optional fields this version adds grow the kind for everyone
+    //    (issue #7, question 19). Validation above already proved the
+    //    redefinition additive against the town as it is now.
     for (const defined of report.manifest.defines) {
-      if (known.has(defined.type)) continue
+      const existing = existingTypes.get(defined.type)
+      if (existing) {
+        const grown = mergeDefines(existing, defined)
+        if (JSON.stringify(grown.schema) !== JSON.stringify(existing.schema)) {
+          await this.opts.recordTypes.extend(
+            submission.townId,
+            defined.type,
+            grown.schema as Record<string, unknown>,
+            now,
+          )
+        }
+        continue
+      }
       await this.opts.recordTypes.define(
         {
           townId: submission.townId,

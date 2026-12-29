@@ -51,7 +51,7 @@ import { town, user, records } from '@townsquare/sdk'
 await town.items({ type: 'event', since: '2026-08-01' })
 await town.businesses({ tag: 'restaurant' })
 const me = await user.current()          // null if signed out
-await records.create('flock_camera', { lat, lng, note })  // later, attributed
+await records.create('flock_camera', { where: { lat, lng }, note })  // attributed
 ```
 
 Note that `records.create` carries dual attribution automatically. The builder

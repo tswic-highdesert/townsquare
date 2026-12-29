@@ -259,7 +259,7 @@ town with none is a list, exactly as it was.
 
 | Missing | Why |
 |---|---|
-| A creation's layer ("#1 on Luis's Burrito Index") | needs `records`, which is specified and not built |
+| A creation's layer ("#1 on Luis's Burrito Index") | `records` now exists; the screen does not read it yet |
 | Events | see below |
 
 **Events were built, screenshotted, and taken back out.** `packages/feed/src/
@@ -830,7 +830,8 @@ fails loudly at startup rather than working only here.
 
 Start from `apps/sandbox/examples/starter/`, which is written to be copied: a
 minimal manifest, a commented entry document, and a README covering the
-permissions it does not use and the `records.*` calls that are not built yet.
+permissions it does not use and how `records.*` behaves locally (practice
+records that reset on every restart).
 `burrito-index` is the finished example to read next. Examples are read once at
 startup, so restart the sandbox and API after adding one.
 

@@ -349,10 +349,14 @@ export const records = {
   get: (type, id) => call('records.get', [type, id]),
   /** @param {string} type @param {object} data */
   create: (type, data) => call('records.create', [type, data]),
-  /** @param {string} type @param {string} id @param {object} patch */
-  update: (type, id, patch) => call('records.update', [type, id, patch]),
+  /** @param {string} type @param {string} id @param {object} patch @param {{ expectedVersion?: number, status?: "active" | "stale" }} [opts] */
+  update: (type, id, patch, opts) =>
+    call('records.update', opts === undefined ? [type, id, patch] : [type, id, patch, opts]),
   /** @param {string} type @param {string} id */
   history: (type, id) => call('records.history', [type, id]),
+  /** @param {string} type @param {string} id @param {"wrong" | "spam" | "impersonation" | "illegal" | "other"} reason @param {string} [detail] */
+  report: (type, id, reason, detail) =>
+    call('records.report', detail === undefined ? [type, id, reason] : [type, id, reason, detail]),
 }
 
 export const storage = {
